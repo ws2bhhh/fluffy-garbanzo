@@ -1,0 +1,230 @@
+name: PixEz (no-recommend) Build
+
+on:
+  schedule:
+    - cron: "0 6 * * *" # 每天 06:00 UTC 检查上游新 Tag
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM_REPO: Notsfsssf/pixez-flutter
+  PATCH_FILE: patchrepo/patches/pixez/0001-no-recommend.patch
+
+jobs:
+  android:
+    name: Android APK
+    runs-on: ubuntu-24.04
+    steps:
+      - name: 获取上游最新 Tag
+        id: upstream_tag
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          LATEST_TAG=$(gh api repos/$UPSTREAM_REPO/releases/latest --jq '.tag_name')
+          echo "Latest upstream tag: $LATEST_TAG"
+          echo "tag=$LATEST_TAG" >> "$GITHUB_OUTPUT"
+
+      # 上游代码签出为工作区根目录,mise/GitVersion 等按上游仓库结构工作
+      - name: 签出上游指定 Tag
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.UPSTREAM_REPO }}
+          ref: ${{ steps.upstream_tag.outputs.tag }}
+          fetch-depth: 0
+          submodules: recursive
+
+      - name: 签出本仓库(获取 patches)
+        uses: actions/checkout@v7
+        with:
+          path: patchrepo
+
+      - name: 应用去推荐 patch
+        run: |
+          set -euo pipefail
+          git apply --verbose "$PATCH_FILE"
+
+      - name: 初始化 Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      # 用 mise 安装上游 .mise.toml 锁定的 Flutter/Dart 版本
+      - name: 初始化 mise
+        uses: jdx/mise-action@v5
+
+      - name: 初始化 Rust 工具链
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+
+      - name: 还原依赖
+        run: flutter pub get --no-example --enforce-lockfile
+
+      - name: 生成代码 (rhttp)
+        working-directory: plugins/rhttp/rhttp
+        run: dart run build_runner build
+
+      - name: 生成代码 (PixEz)
+        run: dart run build_runner build
+
+      # 上游 android/app/build.gradle.kts 检测到 android/key.properties 时自动启用 release 签名
+      - name: 配置签名 keystore
+        env:
+          SIGN_KEYSTORE_BASE64: ${{ secrets.SIGN_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "$SIGN_KEYSTORE_BASE64" ]; then
+            echo "未配置 SIGN_KEYSTORE_BASE64,跳过签名,产出未签名 APK"
+            exit 0
+          fi
+          echo "$SIGN_KEYSTORE_BASE64" | base64 -d > android/app/key.jks
+          cat > android/key.properties <<EOF
+          storeFile=key.jks
+          storePassword=$KEYSTORE_PASSWORD
+          keyAlias=$KEY_ALIAS
+          keyPassword=$KEY_PASSWORD
+          EOF
+          echo "key.properties 已写入"
+
+      - name: 构建 APK
+        run: flutter build apk --release
+
+      - name: 上传产物
+        uses: actions/upload-artifact@v7
+        with:
+          name: pixez-android-${{ steps.upstream_tag.outputs.tag }}
+          path: build/app/outputs/flutter-apk/app-*.apk
+          if-no-files-found: error
+
+  windows:
+    name: Windows
+    runs-on: windows-2022
+    steps:
+      - name: 获取上游最新 Tag
+        id: upstream_tag
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          LATEST_TAG=$(gh api repos/$UPSTREAM_REPO/releases/latest --jq '.tag_name')
+          echo "Latest upstream tag: $LATEST_TAG"
+          echo "tag=$LATEST_TAG" >> "$GITHUB_OUTPUT"
+
+      # fetch-depth: 0 保留完整 tag 历史,供 GitVersion 计算版本号
+      - name: 签出上游指定 Tag
+        uses: actions/checkout@v7
+        with:
+          repository: ${{ env.UPSTREAM_REPO }}
+          ref: ${{ steps.upstream_tag.outputs.tag }}
+          fetch-depth: 0
+
+      - name: 签出本仓库(获取 patches)
+        uses: actions/checkout@v7
+        with:
+          path: patchrepo
+
+      - name: 应用去推荐 patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          git apply --verbose "$PATCH_FILE"
+
+      - name: 初始化 GitVersion
+        uses: gittools/actions/gitversion/setup@v4
+        with:
+          versionSpec: '6.7.x'
+
+      - name: 计算版本 Version
+        id: gitversion
+        uses: gittools/actions/gitversion/execute@v4
+        with:
+          overrideConfig: |
+            assembly-versioning-scheme=MajorMinorPatchTag
+            assembly-file-versioning-format={Major}.{Minor}.{Patch}.{BuildMetaData ?? 0}
+
+      - name: 初始化 mise
+        uses: jdx/mise-action@v5
+
+      - name: 初始化 Rust 工具链
+        uses: actions-rust-lang/setup-rust-toolchain@v1
+
+      - name: 还原依赖
+        run: flutter pub get --no-example --enforce-lockfile
+
+      - name: 生成代码 (rhttp)
+        working-directory: plugins/rhttp/rhttp
+        run: dart run build_runner build
+
+      - name: 生成代码 (PixEz)
+        run: dart run build_runner build
+
+      - name: 构建项目
+        shell: pwsh
+        run: |-
+          flutter build windows `
+            --release `
+            --no-pub `
+            --build-name=${{ steps.gitversion.outputs.majorMinorPatch }} `
+            --build-number=${{ steps.gitversion.outputs.buildMetaData || '0' }}
+
+      - name: 上传产物
+        id: binary-artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: pixez-windows-x64-${{ steps.upstream_tag.outputs.tag }}
+          path: build/windows/x64/runner/Release/**/*
+          if-no-files-found: error
+          compression-level: 9
+
+      # MSIX 签名为可选:未配置 CERTIFICATE/CERTIFICATE_PASSWORD secrets 时自动跳过
+      - name: 还原证书
+        id: restore-cert
+        shell: pwsh
+        env:
+          CERTIFICATE: ${{ secrets.CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.CERTIFICATE_PASSWORD }}
+        run: |-
+          if (-not $env:CERTIFICATE) {
+            Write-Output "未配置 CERTIFICATE,跳过 MSIX 构建"
+            exit 0
+          }
+          $certFile = (New-TemporaryFile).FullName + '.pfx'
+          [System.IO.File]::WriteAllBytes($certFile, [System.Convert]::FromBase64String($env:CERTIFICATE))
+          $Private:Password = ConvertTo-SecureString -String $env:CERTIFICATE_PASSWORD -AsPlainText
+          $Private:Certificate = Get-PfxCertificate $certFile -Password $Private:Password
+          Write-Output "========== Certificate Info =========="
+          Write-Output "Subject    : $($Private:Certificate.Subject)"
+          Write-Output "Thumbprint : $($Private:Certificate.Thumbprint)"
+          Write-Output "Valid To   : $($Private:Certificate.NotAfter.ToString('yyyy-MM-dd HH:mm:ss'))"
+          Write-Output "======================================"
+          Write-Output "CERTIFICATE_PATH=$certFile" >> "$env:GITHUB_OUTPUT"
+          Write-Output "CERTIFICATE_SUBJECT=$($Private:Certificate.Subject)" >> "$env:GITHUB_OUTPUT"
+          Write-Output "MSIX_ENABLED=true" >> "$env:GITHUB_OUTPUT"
+
+      - name: 构建 MSIX
+        id: msix
+        if: steps.restore-cert.outputs.MSIX_ENABLED == 'true'
+        shell: pwsh
+        env:
+          CERTIFICATE_PATH: ${{ steps.restore-cert.outputs.CERTIFICATE_PATH }}
+          CERTIFICATE_PASSWORD: ${{ secrets.CERTIFICATE_PASSWORD }}
+          CERTIFICATE_SUBJECT: ${{ steps.restore-cert.outputs.CERTIFICATE_SUBJECT }}
+          MSIX_VERSION: ${{ steps.gitversion.outputs.assemblySemVer }}
+        run: |-
+          dart run create_msix.dart
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: 上传 MSIX
+        if: steps.msix.conclusion == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: pixez-windows-x64-${{ steps.upstream_tag.outputs.tag }}.msix
+          path: build/windows/x64/runner/Release/windows-x86_64-release.msix
+          if-no-files-found: error
+          compression-level: 9

@@ -1,0 +1,33 @@
+diff --git a/app/src/main/java/com/yenaly/han1meviewer/logic/Parser.kt b/app/src/main/java/com/yenaly/han1meviewer/logic/Parser.kt
+index d56ed30..19a8709 100644
+--- a/app/src/main/java/com/yenaly/han1meviewer/logic/Parser.kt
++++ b/app/src/main/java/com/yenaly/han1meviewer/logic/Parser.kt
+@@ -640,7 +640,7 @@ object Parser {
+                 tags = tagList,
+                 myList = myList,
+                 playlist = playlist,
+-                relatedHanimes = relatedAnimeList,
++                relatedHanimes = emptyList(),
+                 artist = artist.logIfParseNull(Parser::hanimeVideoVer2.name, "artist"),
+                 favTimes = likesCount,
+                 isFav = likeStatus == "1",
+diff --git a/app/src/main/java/com/yenaly/han1meviewer/ui/screen/home/homepage/HomePageMappers.kt b/app/src/main/java/com/yenaly/han1meviewer/ui/screen/home/homepage/HomePageMappers.kt
+index b06231e..4e37f01 100644
+--- a/app/src/main/java/com/yenaly/han1meviewer/ui/screen/home/homepage/HomePageMappers.kt
++++ b/app/src/main/java/com/yenaly/han1meviewer/ui/screen/home/homepage/HomePageMappers.kt
+@@ -23,6 +23,7 @@ fun buildHomeHeroItems(
+     homePage: HomePage,
+     categories: List<HomeCategory>
+ ): List<HomeHeroItem> {
++    return emptyList()
+     val officialBanner = homePage.banner?.let { banner ->
+         HomeHeroItem(
+             imageUrl = banner.picUrl,
+@@ -63,6 +64,7 @@ fun buildHomeHeroItems(
+  * @return 当前站点类型下存在视频内容的分类行列表。
+  */
+ fun buildCategoryList(homePage: HomePage): List<HomeCategory> {
++    return emptyList()
+     val isAVSite = Preferences.baseUrl == HanimeConstants.HANIME_URL[3]
+ 
+     return listOfNotNull(
