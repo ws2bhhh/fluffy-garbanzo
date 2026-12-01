@@ -94,11 +94,28 @@ jobs:
       - name: 构建 APK
         run: flutter build apk --release
 
-      - name: 上传产物
+      - name: 上传产物 (arm64-v8a)
         uses: actions/upload-artifact@v7
         with:
-          name: pixez-android-${{ steps.upstream_tag.outputs.tag }}
-          path: build/app/outputs/flutter-apk/app-*.apk
+          archive: false
+          name: pixez-android-${{ steps.upstream_tag.outputs.tag }}_arm64-v8a
+          path: build/app/outputs/flutter-apk/app-arm64-v8a-release.apk
+          if-no-files-found: error
+
+      - name: 上传产物 (armeabi-v7a)
+        uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          name: pixez-android-${{ steps.upstream_tag.outputs.tag }}_armeabi-v7a
+          path: build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk
+          if-no-files-found: error
+
+      - name: 上传产物 (x86_64)
+        uses: actions/upload-artifact@v7
+        with:
+          archive: false
+          name: pixez-android-${{ steps.upstream_tag.outputs.tag }}_x86_64
+          path: build/app/outputs/flutter-apk/app-x86_64-release.apk
           if-no-files-found: error
 
   windows:
